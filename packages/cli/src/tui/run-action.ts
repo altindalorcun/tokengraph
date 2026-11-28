@@ -143,6 +143,7 @@ async function login(context: TaskContext): Promise<number> {
       offerSchedule: () =>
         offerSchedule({
           install: (version) => installGlobally(version, context.print),
+          sudoInstall: null,
           runInstalled: (bin, args) => runWithThisNode(bin, args, context.print),
         }),
     },
@@ -152,7 +153,8 @@ async function login(context: TaskContext): Promise<number> {
 /** A finished install replaced the code on disk, so the view must start again instead of running on with the old one. */
 async function update(context: TaskContext): Promise<TaskOutcome> {
   const before = cliVersion();
-  const code = await runUpdate({ yes: false }, { install: (version) => installGlobally(version, context.print) });
+  // sudo cannot ask for a password while the view owns the terminal, so a root-owned npm folder gets the command instead.
+  const code = await runUpdate({ yes: false }, { install: (version) => installGlobally(version, context.print), sudoInstall: null });
   return { code, after: code === 0 && cliVersion() !== before ? 'restart' : 'reload' };
 }
 

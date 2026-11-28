@@ -49,6 +49,8 @@ describe('runUpdate', () => {
         kind: async () => 'npm' as const,
         interactive: true,
         install,
+        canWriteGlobal: async () => true,
+        sudoInstall: vi.fn(async () => 1),
         confirm,
         ...over,
       } satisfies Partial<UpdateDeps>,
@@ -107,6 +109,53 @@ describe('runUpdate', () => {
     expect(await runUpdate({ yes: true }, over)).toBe(1);
     expect(err.join('\n')).toContain('still 0.1.1');
     expect(out.join('\n')).not.toContain('Updated tokengraph');
+  });
+
+  describe('when npm\'s global folder belongs to root', () => {
+    it('does not try a plain npm install; it asks, then runs it with sudo', async () => {
+      let version = '0.1.1';
+      const sudoInstall = vi.fn(async () => ((version = '0.2.0'), 0));
+      const { install, confirm, over } = deps({ canWriteGlobal: async () => false, sudoInstall, currentVersion: () => version });
+      expect(await runUpdate({ yes: false }, over)).toBe(0);
+      expect(out.join('\n')).toContain('This runs: sudo npm install -g tokengraph@0.2.0');
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('sudo'));
+      expect(install).not.toHaveBeenCalled();
+      expect(sudoInstall).toHaveBeenCalledWith('0.2.0');
+      expect(out.join('\n')).toContain('Updated tokengraph to 0.2.0');
+    });
+
+    it('runs nothing on no', async () => {
+      const sudoInstall = vi.fn(async () => 0);
+      const { install, over } = deps({ canWriteGlobal: async () => false, sudoInstall, confirm: async () => false });
+      expect(await runUpdate({ yes: false }, over)).toBe(0);
+      expect(install).not.toHaveBeenCalled();
+      expect(sudoInstall).not.toHaveBeenCalled();
+    });
+
+    it('only prints the sudo command where sudo cannot ask for a password (the terminal view)', async () => {
+      const { install, confirm, over } = deps({ canWriteGlobal: async () => false, sudoInstall: null });
+      expect(await runUpdate({ yes: false }, over)).toBe(0);
+      const text = out.join('\n');
+      expect(text).toContain('Update it with: sudo npm install -g tokengraph@0.2.0');
+      expect(text).toContain('docs.npmjs.com/resolving-eacces');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(install).not.toHaveBeenCalled();
+    });
+
+    it('only prints the sudo command from a script without --yes', async () => {
+      const sudoInstall = vi.fn(async () => 0);
+      const { install, over } = deps({ canWriteGlobal: async () => false, sudoInstall, interactive: false });
+      expect(await runUpdate({ yes: false }, over)).toBe(0);
+      expect(out.join('\n')).toContain('sudo npm install -g tokengraph@0.2.0');
+      expect(install).not.toHaveBeenCalled();
+      expect(sudoInstall).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed sudo install with the command to run by hand', async () => {
+      const { over } = deps({ canWriteGlobal: async () => false, sudoInstall: async () => 1 });
+      expect(await runUpdate({ yes: true }, over)).toBe(1);
+      expect(err.join('\n')).toContain('sudo npm install -g tokengraph@0.2.0');
+    });
   });
 
   it('fails with a plain message when the registry cannot be reached', async () => {

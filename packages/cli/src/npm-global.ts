@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { access, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { forwardLines } from './child-output.js';
 
 const NPM_ROOT_TIMEOUT_MS = 10_000;
@@ -35,6 +36,43 @@ export function globalBinPath(npmRoot: string): string {
   return join(npmRoot, 'tokengraph', 'bundle', 'bin.js');
 }
 
+/** npm's guide to a global folder of your own, for people who would rather not use sudo. */
+export const EACCES_HELP = 'https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally';
+
+export interface WritableDeps {
+  platform: NodeJS.Platform;
+  /** True when this process may write `path`; a path that does not exist is not asked about. */
+  canWrite: (path: string) => Promise<boolean>;
+  exists: (path: string) => boolean;
+}
+
+const DEFAULT_WRITABLE_DEPS: WritableDeps = {
+  platform: process.platform,
+  canWrite: (path) => access(path, constants.W_OK).then(() => true, () => false),
+  exists: existsSync,
+};
+
+/**
+ * Whether `npm install -g` can replace tokengraph in `npmRoot` without root: npm writes the package folder, the
+ * folder holding it, and the `bin` folder beside `lib` (`<prefix>/lib/node_modules` → `<prefix>/bin`). Node from a
+ * Linux distribution's packages puts all three under `/usr`, owned by root. Windows keeps them in the user's profile.
+ */
+export async function globalFolderWritable(npmRoot: string, overrides: Partial<WritableDeps> = {}): Promise<boolean> {
+  const deps = { ...DEFAULT_WRITABLE_DEPS, ...overrides };
+  if (deps.platform === 'win32') return true;
+  const paths = [npmRoot, join(npmRoot, 'tokengraph'), join(dirname(dirname(npmRoot)), 'bin')];
+  for (const path of paths) {
+    if (deps.exists(path) && !(await deps.canWrite(path))) return false;
+  }
+  return true;
+}
+
+/** `globalFolderWritable` for npm's own global folder; true when npm cannot say where it is (npm will report it). */
+export async function npmGlobalWritable(): Promise<boolean> {
+  const root = await npmGlobalRoot();
+  return root === null ? true : globalFolderWritable(root);
+}
+
 /**
  * `npm install -g tokengraph@<version>`. Resolves with npm's exit code. npm's own output goes to this terminal, or
  * line by line to `output` when given (the terminal view, which owns the screen); npm then gets no stdin either.
@@ -49,4 +87,21 @@ export function installGlobally(version: string, output?: (line: string) => void
     child.on('error', () => resolve(1));
     child.on('close', (code) => resolve(code ?? 1));
   });
+}
+
+/**
+ * `sudo npm install -g tokengraph@<version>` on this terminal, where sudo can ask for the password itself. Only
+ * after the person said yes to that exact command, never from the terminal view (it owns stdin) and never on Windows.
+ */
+export function installGloballyWithSudo(version: string): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn('sudo', ['npm', 'install', '-g', `tokengraph@${version}`], { stdio: 'inherit' });
+    child.on('error', () => resolve(1));
+    child.on('close', (code) => resolve(code ?? 1));
+  });
+}
+
+/** The command a person types when the global folder is not theirs. */
+export function globalInstallCommand(version: string, sudo: boolean): string {
+  return `${sudo ? 'sudo ' : ''}npm install -g tokengraph@${version}`;
 }

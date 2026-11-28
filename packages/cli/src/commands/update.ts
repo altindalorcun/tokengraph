@@ -1,6 +1,13 @@
 import { binPath, cliVersion, isEphemeralInstall } from '../bin-path.js';
 import { readConfig, writeConfig } from '../config.js';
-import { installGlobally, npmGlobalRoot } from '../npm-global.js';
+import {
+  EACCES_HELP,
+  globalInstallCommand,
+  installGlobally,
+  installGloballyWithSudo,
+  npmGlobalRoot,
+  npmGlobalWritable,
+} from '../npm-global.js';
 import { askYesNo } from '../prompt.js';
 import { checkLatestNow, isNewerVersion } from '../update-check.js';
 
@@ -14,6 +21,10 @@ export interface UpdateDeps {
   latestVersion: () => Promise<string | null>;
   kind: () => Promise<InstallKind>;
   install: (version: string) => Promise<number>;
+  /** False when npm's global folder is not this user's to write (root-owned on Linux with the distribution's Node). */
+  canWriteGlobal: () => Promise<boolean>;
+  /** `sudo npm install -g …` on this terminal; null where sudo cannot ask for a password (the terminal view). */
+  sudoInstall: ((version: string) => Promise<number>) | null;
   confirm: (question: string) => Promise<boolean>;
   interactive: boolean;
 }
@@ -37,6 +48,8 @@ const DEFAULT_DEPS: UpdateDeps = {
   latestVersion: () => checkLatestNow(),
   kind: async () => installKind(binPath(), await npmGlobalRoot()),
   install: installGlobally,
+  canWriteGlobal: npmGlobalWritable,
+  sudoInstall: process.platform === 'win32' ? null : installGloballyWithSudo,
   confirm: (question) => askYesNo(question),
   get interactive() {
     return process.stdin.isTTY === true && process.stdout.isTTY === true;
@@ -71,20 +84,32 @@ export async function runUpdate(options: { yes: boolean }, overrides: Partial<Up
     return 0;
   }
 
-  const command = `npm install -g tokengraph@${latest}`;
+  // A global folder owned by root (Node from a Linux distribution's packages) fails npm with EACCES, so say so first.
+  const sudo = !(await deps.canWriteGlobal());
+  const command = globalInstallCommand(latest, sudo);
+  if (sudo) {
+    console.log("npm's global folder belongs to another user (root, when Node came from your system's packages).");
+    if (deps.sudoInstall === null || (!deps.interactive && !options.yes)) {
+      console.log(`Update it with: ${command}`);
+      console.log(`To update without sudo from now on, see: ${EACCES_HELP}`);
+      return 0;
+    }
+  }
   console.log(`This runs: ${command}`);
   if (!options.yes) {
     if (!deps.interactive) {
       console.log('Run `tokengraph update --yes` to install it.');
       return 0;
     }
-    if (!(await deps.confirm('Update now?'))) {
+    if (!(await deps.confirm(sudo ? 'Update now with sudo? (sudo asks for your password)' : 'Update now?'))) {
       console.log('Not updated.');
       return 0;
     }
   }
-  if ((await deps.install(latest)) !== 0) {
-    console.error(`npm did not finish. If it was a permissions error, run it yourself: ${command}`);
+  const install = sudo ? deps.sudoInstall! : deps.install;
+  if ((await install(latest)) !== 0) {
+    console.error(`${sudo ? 'The update' : 'npm'} did not finish. Run it yourself: ${command}`);
+    console.error(`If it was a permissions error (EACCES), see: ${EACCES_HELP}`);
     return 1;
   }
   const installed = deps.currentVersion();

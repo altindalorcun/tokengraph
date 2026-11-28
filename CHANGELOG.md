@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Quiet days are visible.** A day in the lowest quarter of your active days was painted almost exactly the
+  colour of an empty day, in both themes, so it looked like no usage at all: a few thousand tokens from a model
+  outside the known families (shown grey) disappeared completely. The first steps of every colour scale now stand
+  clearly apart from an empty day, about as far as GitHub's own first step, in the README graph, the terminal view
+  and the story cards. The hues and the legend swatches stay as they were. Your published graph picks this up on
+  the next sync.
+- **`tokengraph update` handles a root-owned npm folder.** When Node comes from a Linux distribution's packages,
+  npm's global folder belongs to root and the update failed with a permissions error, then suggested the same
+  command again. tokengraph now checks first: in a terminal it shows `sudo npm install -g tokengraph@<version>`
+  and runs it after you say yes (sudo asks for your password), and in the terminal view or a script it prints that
+  command with npm's guide to updating without sudo. Installing after an `npx tokengraph login` does the same.
+
 ## 0.3.1 — 2026-11-26
 
 - **The terminal view shows all your machines.** Like the README graph, `tokengraph view` now adds up every
