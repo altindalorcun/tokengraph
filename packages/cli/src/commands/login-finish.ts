@@ -2,7 +2,15 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { binPath, cliVersion, isEphemeralInstall } from '../bin-path.js';
 import { forwardLines } from '../child-output.js';
-import { globalBinPath, installGlobally, npmGlobalRoot } from '../npm-global.js';
+import {
+  EACCES_HELP,
+  globalBinPath,
+  globalInstallCommand,
+  installGlobally,
+  installGloballyWithSudo,
+  npmGlobalRoot,
+  npmGlobalWritable,
+} from '../npm-global.js';
 import { askYesNo } from '../prompt.js';
 import { PROJECT_URL } from '../readme-snippet.js';
 import { isReleaseVersion } from '../update-check.js';
@@ -37,7 +45,6 @@ export async function firstPublish(
 
 /** The command a person runs by hand when tokengraph cannot install itself. */
 export const INSTALL_AND_SCHEDULE = 'npm install -g tokengraph && tokengraph schedule';
-const EACCES_HELP = 'https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally';
 
 export interface OfferScheduleDeps {
   /** True when this copy runs from a package runner's cache (npx), where a schedule cannot point. */
@@ -47,6 +54,10 @@ export interface OfferScheduleDeps {
   schedule: () => Promise<number>;
   version: () => string;
   install: (version: string) => Promise<number>;
+  /** False when npm's global folder is not this user's to write (root-owned on Linux with the distribution's Node). */
+  canWriteGlobal: () => Promise<boolean>;
+  /** `sudo npm install -g …` on this terminal; null where sudo cannot ask for a password (the terminal view). */
+  sudoInstall: ((version: string) => Promise<number>) | null;
   /** The entry script `npm install -g` just wrote, or null when it cannot be found. */
   installedBin: () => Promise<string | null>;
   /** Runs the installed copy with these arguments on this terminal and resolves with its exit code. */
@@ -72,6 +83,8 @@ const DEFAULT_OFFER_DEPS: OfferScheduleDeps = {
   schedule: () => runSchedule({ remove: false, dryRun: false }),
   version: cliVersion,
   install: installGlobally,
+  canWriteGlobal: npmGlobalWritable,
+  sudoInstall: process.platform === 'win32' ? null : installGloballyWithSudo,
   installedBin: async () => {
     const root = await npmGlobalRoot();
     if (root === null) return null;
@@ -96,19 +109,30 @@ export async function offerSchedule(overrides: Partial<OfferScheduleDeps> = {}):
   // The running version, so the installed copy behaves like the one just used; `latest` if it is not a plain release.
   const current = deps.version();
   const version = isReleaseVersion(current) ? current : 'latest';
+  // A global folder owned by root (Node from a Linux distribution's packages) fails npm with EACCES, so say so first.
+  const sudo = !(await deps.canWriteGlobal());
+  const command = globalInstallCommand(version, sudo);
+  const byHand = `${sudo ? 'sudo ' : ''}${INSTALL_AND_SCHEDULE}`;
   console.log('\nThis copy runs through npx, so it cannot update your graph on its own.');
-  console.log(`Installing it once (npm install -g tokengraph@${version}) lets it sync every hour in the background.`);
-  if (!(await deps.confirm('Install tokengraph and keep your graph updated every hour?'))) {
+  if (sudo && deps.sudoInstall === null) {
+    console.log("Installing it once lets it sync every hour, but npm's global folder belongs to root here. Run:");
+    console.log(`  ${byHand}`);
+    return;
+  }
+  console.log(`Installing it once (${command}) lets it sync every hour in the background.`);
+  const question = sudo ? 'Install tokengraph with sudo (it asks for your password) and keep your graph updated every hour?' : 'Install tokengraph and keep your graph updated every hour?';
+  if (!(await deps.confirm(question))) {
     console.log('Not installed. To do it later:');
-    console.log(`  ${INSTALL_AND_SCHEDULE}`);
+    console.log(`  ${byHand}`);
     return;
   }
 
-  if ((await deps.install(version)) !== 0) {
+  const install = sudo ? deps.sudoInstall! : deps.install;
+  if ((await install(version)) !== 0) {
     console.log('\nnpm could not install tokengraph. If it was a permissions error (EACCES), see:');
     console.log(`  ${EACCES_HELP}`);
     console.log('Then run:');
-    console.log(`  ${INSTALL_AND_SCHEDULE}`);
+    console.log(`  ${byHand}`);
     return;
   }
   const bin = await deps.installedBin();

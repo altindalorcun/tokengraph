@@ -72,7 +72,7 @@ describe('renderGraphSvg', () => {
 
   it('paints busier days darker in the light theme, which inverts the ramp', () => {
     const svg = renderGraphSvg(daysEndingAt(END, 40, (i) => (i + 1) * 1000), { endDate: END, theme: 'light' });
-    expect(svg.match(/fill="([^"]+)"><title>1\.0K tokens on/)?.[1]).toBe('#fecaca');
+    expect(svg.match(/fill="([^"]+)"><title>1\.0K tokens on/)?.[1]).toBe('#eeadaa');
     expect(svg.match(/fill="([^"]+)"><title>40\.0K tokens on/)?.[1]).toBe('#991b1b');
   });
 

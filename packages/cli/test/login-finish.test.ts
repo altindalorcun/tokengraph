@@ -81,6 +81,8 @@ describe('offerSchedule', () => {
       schedule: vi.fn(async () => 0),
       version: () => '0.2.0',
       install: vi.fn(async () => 0),
+      canWriteGlobal: async () => true,
+      sudoInstall: vi.fn(async () => 0) as ((version: string) => Promise<number>) | null,
       installedBin: vi.fn(async () => BIN as string | null),
       runInstalled: vi.fn(async () => 0),
       ...over,
@@ -128,6 +130,24 @@ describe('offerSchedule', () => {
     const text = out.join('\n');
     expect(text).toContain('EACCES');
     expect(text).toContain(INSTALL_AND_SCHEDULE);
+  });
+
+  it('installs with sudo after a yes when npm\'s global folder belongs to root, then runs the schedule as the user', async () => {
+    const d = deps({ canWriteGlobal: async () => false });
+    await offerSchedule(d);
+    expect(out.join('\n')).toContain('sudo npm install -g tokengraph@0.2.0');
+    expect(d.confirm).toHaveBeenCalledWith(expect.stringContaining('sudo'));
+    expect(d.install).not.toHaveBeenCalled();
+    expect(d.sudoInstall).toHaveBeenCalledWith('0.2.0');
+    expect(d.runInstalled).toHaveBeenCalledWith(BIN, ['schedule']);
+  });
+
+  it('only prints the sudo command where sudo cannot ask for a password (the terminal view)', async () => {
+    const d = deps({ canWriteGlobal: async () => false, sudoInstall: null });
+    await offerSchedule(d);
+    expect(d.confirm).not.toHaveBeenCalled();
+    expect(d.install).not.toHaveBeenCalled();
+    expect(out.join('\n')).toContain(`sudo ${INSTALL_AND_SCHEDULE}`);
   });
 
   it('asks for the schedule by hand when the installed copy cannot be found', async () => {
