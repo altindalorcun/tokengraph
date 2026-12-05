@@ -16,10 +16,10 @@
     "check:pack": "node scripts/check-pack.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.20.7",
     "jsqr": "^1.4.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"
