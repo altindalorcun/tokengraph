@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 — 2026-12-05
 
 - **Quiet days are visible.** A day in the lowest quarter of your active days was painted almost exactly the
   colour of an empty day, in both themes, so it looked like no usage at all: a few thousand tokens from a model
